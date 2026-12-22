@@ -58,6 +58,12 @@ class TestCompanyPrice(TransactionCase):
         self.assertFalse(self.pricelist.item_ids)
         self.assertAlmostEqual(product.company_list_price, 50.0)
 
+    def test_converted_price_is_rounded(self):
+        self.product.list_price = 5033.33
+        product = self.product.with_company(self.shop)
+        self.assertEqual(product.company_list_price, 50.33)
+        self.assertEqual(product.product_variant_id.company_lst_price, 50.33)
+
     def test_branch_uses_parent_pricelist(self):
         self.product.with_company(self.shop).company_list_price = 23.0
         self.assertEqual(self.product.with_company(self.branch).company_list_price, 23.0)

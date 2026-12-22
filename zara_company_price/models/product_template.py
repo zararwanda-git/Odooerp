@@ -46,9 +46,11 @@ class ProductTemplate(models.Model):
         prices = pricelist._compute_price_rule(saved.sudo(), 1.0, currency=currency) if saved else {}
         for template in others:
             if template._origin.id in prices:
-                template.company_list_price = prices[template._origin.id][0]
+                price, rule_id = prices[template._origin.id]
+                # Converted prices are rounded, prices from a rule are kept as set.
+                template.company_list_price = price if rule_id else currency.round(price)
             else:
-                template.company_list_price = template._get_converted_list_price()
+                template.company_list_price = currency.round(template._get_converted_list_price())
 
     def _get_converted_list_price(self):
         """Main Sales Price converted to the currency of the active company."""

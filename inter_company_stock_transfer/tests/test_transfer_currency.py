@@ -94,3 +94,24 @@ class TestTransferCurrency(AccountTestInvoicingCommon):
         self.assertEqual(transfer.source_move_id.amount_total, 480000.0)
         self.assertEqual(transfer.destination_move_id.amount_total, 480000.0)
         self.assertAlmostEqual(self.product.with_company(self.same).standard_price, 48000.0)
+
+    def test_each_company_has_its_own_clearing_account(self):
+        def clearing(company):
+            return self.env['account.account'].with_company(company).create({
+                'name': 'Own clearing', 'code': '199950', 'account_type': 'asset_current',
+                'company_ids': [(6, 0, company.ids)]})
+        self.env['res.currency.rate'].create({
+            'name': '2020-01-01', 'rate': 1500.0,
+            'currency_id': self.source.currency_id.id, 'company_id': self.foreign.id})
+        source_account, foreign_account = clearing(self.source), clearing(self.foreign)
+        transfer = self._transfer(self.foreign)
+        transfer.interbranch_account_id = source_account
+        with self.assertRaisesRegex(UserError, 'Inter-Company Stocks Account'):
+            transfer.action_confirm()
+
+        self.foreign.with_company(self.foreign).interbranch_account_id = foreign_account
+        transfer.action_confirm()
+        self.assertEqual(transfer.state, 'received')
+        self.assertIn(source_account, transfer.source_move_id.line_ids.account_id)
+        self.assertIn(foreign_account, transfer.destination_move_id.line_ids.account_id)
+        self.assertEqual(transfer.destination_move_id.amount_total, 320.0)

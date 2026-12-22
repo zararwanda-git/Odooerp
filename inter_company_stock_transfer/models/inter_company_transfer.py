@@ -153,6 +153,13 @@ class InterCompanyTransfer(models.Model):
     def _check_accounting_settings(self):
         if not self.interbranch_account_id:
             raise UserError(_("Please set the 'Inter-Company Stocks Account' before confirming."))
+        if not self._get_destination_clearing_account():
+            raise UserError(_(
+                "The 'Inter-Company Stocks Account' of this transfer cannot be used by "
+                "'%s'. Set that company's own account in its settings, under the "
+                "Inter-Branch Transfers tab.",
+                self.destination_company_id.name,
+            ))
         for line in self.line_ids:
             categ = line.product_id.categ_id
             for company in [self.source_company_id, self.destination_company_id]:
@@ -163,6 +170,24 @@ class InterCompanyTransfer(models.Model):
                             "Stock Valuation Account not set for category '%s' in company '%s'.",
                             categ.name, company.name,
                         ))
+
+    def _get_destination_clearing_account(self):
+        """Clearing account for the destination entry: the account of the
+        transfer when the destination company can use it, else the destination
+        company's (or its parent's) own default clearing account."""
+        self.ensure_one()
+        account = self.interbranch_account_id.sudo()
+        company = self.destination_company_id.sudo()
+        lineage = company
+        while lineage[-1:].parent_id:
+            lineage += lineage[-1:].parent_id
+        if account.company_ids & lineage:
+            return account
+        for comp in lineage:
+            default = comp.with_company(comp).interbranch_account_id
+            if default.company_ids & lineage:
+                return default
+        return self.env['account.account']
 
     def _check_exchange_rate(self):
         """Refuse a transfer between two currencies when no rate is set:
@@ -478,6 +503,7 @@ class InterCompanyTransfer(models.Model):
         Cr  Inter-Company Stocks    $value   (clears the source debit — nets to zero)
         """
         journal = self._get_stock_journal(line_values[0]['product'], company=self.destination_company_id)
+        clearing_account = self._get_destination_clearing_account()
         move_lines = []
         for lv in line_values:
             label = _('%(ref)s | %(product)s × %(qty)s %(uom)s ← %(src)s',
@@ -489,7 +515,7 @@ class InterCompanyTransfer(models.Model):
                 (0, 0, {'name': label, 'account_id': stock_account.id,
                         'debit': lv['value'], 'credit': 0.0,
                         'company_id': self.destination_company_id.id}),
-                (0, 0, {'name': label, 'account_id': self.interbranch_account_id.id,
+                (0, 0, {'name': label, 'account_id': clearing_account.id,
                         'debit': 0.0, 'credit': lv['value'],
                         'company_id': self.destination_company_id.id}),
             ]
