@@ -234,15 +234,36 @@ class InterCompanyTransfer(models.Model):
         """
         picking = picking.sudo().with_company(company)
 
-        if picking.state in ('waiting', 'confirmed'):
+        if picking.state not in ('done', 'cancel'):
             picking.action_assign()
+
+        has_picked_field = 'picked' in self.env['stock.move.line']._fields
 
         for move in picking.move_ids:
             lines = move.move_line_ids
+            _logger.info(
+                '[ICT] _auto_validate_picking | picking: %s | move: %s | '
+                'state: %s | demand: %s | lines: %s | reserved: %s',
+                picking.name, move.display_name, move.state,
+                move.product_uom_qty, len(lines),
+                sum(lines.mapped('quantity')) if lines else 0.0,
+            )
             if not lines:
+                vals = {
+                    'move_id': move.id,
+                    'product_id': move.product_id.id,
+                    'product_uom_id': move.product_uom.id,
+                    'quantity': move.product_uom_qty,
+                    'location_id': move.location_id.id,
+                    'location_dest_id': move.location_dest_id.id,
+                    'company_id': move.company_id.id,
+                }
+                if has_picked_field:
+                    vals['picked'] = True
+                self.env['stock.move.line'].sudo().create(vals)
                 continue
             for ml in lines:
-                if ml.quantity:
+                if ml.quantity and (not has_picked_field or ml.picked):
                     continue
                 try:
                     done = ml.reserved_qty
@@ -250,7 +271,10 @@ class InterCompanyTransfer(models.Model):
                     done = 0.0
                 if not done:
                     done = move.product_uom_qty / len(lines)
-                ml.write({'quantity': done})
+                vals = {'quantity': done}
+                if has_picked_field:
+                    vals['picked'] = True
+                ml.write(vals)
 
         result = picking.with_context(
             skip_backorder=True,
@@ -344,31 +368,31 @@ class InterCompanyTransfer(models.Model):
             ))
         return account
 
-    def _get_stock_journal(self, company=None):
-        Journal = self.env['account.journal'].sudo()
+    def _get_stock_journal(self, product, company=None):
+        """
+        Use the same Inventory Valuation journal Odoo's own automated stock
+        valuation posts to: product.category.property_stock_journal
+        (Inventory > Configuration > Settings > Inventory Valuation >
+        Journal, company-dependent, overridable per product category).
+        """
         company = company or self.source_company_id
+        category = product.categ_id
 
         companies_to_try = [company]
         if company.parent_id and company.parent_id not in companies_to_try:
             companies_to_try.append(company.parent_id)
-        main_company = self.env['res.company'].sudo().search([], order='id asc', limit=1)
-        if main_company not in companies_to_try:
-            companies_to_try.append(main_company)
 
         for co in companies_to_try:
-            for domain in [
-                [('company_id', '=', co.id), ('code', 'ilike', 'STJ')],
-                [('company_id', '=', co.id), ('type', 'in', ['general', 'miscellaneous'])],
-                [('company_id', '=', co.id)],
-            ]:
-                journal = Journal.search(domain, limit=1)
-                if journal:
-                    return journal
+            journal = category.with_company(co).property_stock_journal
+            if journal:
+                return journal
 
         raise UserError(_(
-            "No journal found for company '%s' or its parent. "
-            "Please configure at least one accounting journal on the parent company.",
-            company.name,
+            "No Inventory Valuation journal configured for category '%s' in "
+            "company '%s' (or its parent). Set it under Inventory > "
+            "Configuration > Settings > Inventory Valuation > Journal (or on "
+            "the product category directly) before confirming transfers.",
+            category.display_name, company.name,
         ))
 
     def _build_line_values(self):
@@ -388,7 +412,7 @@ class InterCompanyTransfer(models.Model):
         Dr  Inter-Company Stocks    $value   (branch owes us this)
         Cr  Stock Valuation         $value   (stock leaves our books)
         """
-        journal = self._get_stock_journal()
+        journal = self._get_stock_journal(line_values[0]['product'])
         move_lines = []
         for lv in line_values:
             label = _('%(ref)s | %(product)s × %(qty)s %(uom)s → %(dest)s',
@@ -421,7 +445,7 @@ class InterCompanyTransfer(models.Model):
         Dr  Stock Valuation         $value   (stock enters branch books)
         Cr  Inter-Company Stocks    $value   (clears the source debit — nets to zero)
         """
-        journal = self._get_stock_journal(company=self.destination_company_id)
+        journal = self._get_stock_journal(line_values[0]['product'], company=self.destination_company_id)
         move_lines = []
         for lv in line_values:
             label = _('%(ref)s | %(product)s × %(qty)s %(uom)s ← %(src)s',
