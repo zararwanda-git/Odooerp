@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- Product form: main price for companies in the main currency, company price for the others -->
+    <record id="product_template_form_view_company_price" model="ir.ui.view">
+        <field name="name">product.template.form.company.price</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_only_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='list_price_uom']/field[@name='list_price']" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </xpath>
+            <xpath expr="//div[@name='list_price_uom']/field[@name='list_price']" position="after">
+                <field name="has_company_price" invisible="1"/>
+                <field name="company_price_currency_id" invisible="1"/>
+                <field name="company_list_price"
+                       class="oe_inline"
+                       widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id', 'field_digits': True}"
+                       invisible="not has_company_price"
+                       readonly="not has_company_price"/>
+            </xpath>
+            <!-- Computed from the main price, in the main currency -->
+            <xpath expr="//field[@name='tax_string']" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Variant form -->
+    <record id="product_product_form_view_company_price" model="ir.ui.view">
+        <field name="name">product.product.form.company.price</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_normal_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='list_price_uom']/field[@name='lst_price']" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </xpath>
+            <xpath expr="//div[@name='list_price_uom']/field[@name='lst_price']" position="after">
+                <field name="has_company_price" invisible="1"/>
+                <field name="company_price_currency_id" invisible="1"/>
+                <field name="company_lst_price"
+                       class="oe_inline"
+                       widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id', 'field_digits': True}"
+                       invisible="not has_company_price"/>
+            </xpath>
+            <xpath expr="//field[@name='tax_string']" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Product list -->
+    <record id="product_template_tree_view_company_price" model="ir.ui.view">
+        <field name="name">product.template.list.company.price</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_tree_view"/>
+        <field name="arch" type="xml">
+            <field name="list_price" position="attributes">
+                <attribute name="column_invisible">True</attribute>
+            </field>
+            <field name="list_price" position="after">
+                <field name="company_price_currency_id" column_invisible="True"/>
+                <field name="company_list_price" string="Sales Price" widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id'}"
+                       optional="show" decoration-muted="not sale_ok"/>
+            </field>
+        </field>
+    </record>
+
+    <!-- Variant list -->
+    <record id="product_product_tree_view_company_price" model="ir.ui.view">
+        <field name="name">product.product.list.company.price</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_product_tree_view"/>
+        <field name="arch" type="xml">
+            <field name="lst_price" position="attributes">
+                <attribute name="column_invisible">True</attribute>
+            </field>
+            <field name="lst_price" position="after">
+                <field name="company_price_currency_id" column_invisible="True"/>
+                <field name="company_lst_price" string="Sales Price" widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id'}" optional="show"/>
+            </field>
+        </field>
+    </record>
+
+    <!-- Product kanban -->
+    <record id="product_template_kanban_view_company_price" model="ir.ui.view">
+        <field name="name">product.template.kanban.company.price</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_kanban_view"/>
+        <field name="arch" type="xml">
+            <field name="currency_id" position="after">
+                <field name="company_price_currency_id"/>
+            </field>
+            <xpath expr="//t[@t-name='card']//field[@name='list_price']" position="replace">
+                <field name="company_list_price" widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id', 'field_digits': True}"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Variant kanban -->
+    <record id="product_kanban_view_company_price" model="ir.ui.view">
+        <field name="name">product.product.kanban.company.price</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_kanban_view"/>
+        <field name="arch" type="xml">
+            <field name="activity_state" position="after">
+                <field name="company_price_currency_id"/>
+            </field>
+            <xpath expr="//t[@t-name='card']//field[@name='lst_price']" position="replace">
+                <field name="company_lst_price" widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id', 'field_digits': True}"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Create/edit a product from the Point of Sale -->
+    <record id="product_template_view_form_normalized_pos_company_price" model="ir.ui.view">
+        <field name="name">product.template.form.pos.company.price</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="point_of_sale.product_template_view_form_normalized_pos"/>
+        <field name="arch" type="xml">
+            <field name="list_price" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </field>
+            <field name="list_price" position="after">
+                <field name="has_company_price" invisible="1"/>
+                <field name="company_price_currency_id" invisible="1"/>
+                <field name="company_list_price" string="Sales Price"
+                       class="oe_inline"
+                       widget="monetary"
+                       options="{'currency_field': 'company_price_currency_id', 'field_digits': True}"
+                       invisible="not has_company_price"
+                       readonly="not has_company_price"/>
+            </field>
+            <field name="tax_string" position="attributes">
+                <attribute name="invisible">has_company_price</attribute>
+            </field>
+        </field>
+    </record>
+
+</odoo>

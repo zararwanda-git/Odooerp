@@ -164,6 +164,38 @@ class InterCompanyTransfer(models.Model):
                             categ.name, company.name,
                         ))
 
+    def _check_exchange_rate(self):
+        """Refuse a transfer between two currencies when no rate is set:
+        Odoo would silently convert 1 to 1."""
+        source_currency = self.source_company_id.currency_id
+        destination_currency = self.destination_company_id.currency_id
+        if source_currency == destination_currency:
+            return
+        rate = self.env['res.currency.rate'].sudo().search([
+            ('currency_id', 'in', (source_currency | destination_currency).ids),
+            ('company_id', 'in', [False, self.destination_company_id.sudo().root_id.id]),
+        ], limit=1)
+        if not rate:
+            raise UserError(_(
+                "No exchange rate between %(source)s and %(destination)s is set in "
+                "'%(company)s'. Add one under Accounting > Configuration > Currencies "
+                "before confirming this transfer.",
+                source=source_currency.name, destination=destination_currency.name,
+                company=self.destination_company_id.sudo().root_id.name,
+            ))
+
+    def _convert_to_destination(self, amount, round=True):
+        """Convert an amount from the source company's currency to the
+        destination company's currency, at the transfer date."""
+        self.ensure_one()
+        source_currency = self.source_company_id.currency_id
+        destination_currency = self.destination_company_id.currency_id
+        if source_currency == destination_currency:
+            return amount
+        return source_currency._convert(
+            amount, destination_currency, self.destination_company_id,
+            (self.transfer_date or fields.Datetime.now()).date(), round=round)
+
     # ------------------------------------------------------------------ #
     #  Picking creation                                                    #
     # ------------------------------------------------------------------ #
@@ -334,7 +366,7 @@ class InterCompanyTransfer(models.Model):
                 'product_id': line.product_id.id,
                 'product_uom': line.product_uom_id.id,
                 'product_uom_qty': line.quantity,
-                'price_unit': cost,
+                'price_unit': self._convert_to_destination(cost, round=False),
                 'location_id': src_loc,
                 'location_dest_id': self.destination_location_id.id,
                 'company_id': self.destination_company_id.id,
@@ -593,13 +625,15 @@ class InterCompanyTransfer(models.Model):
                 )
                 continue
 
-            total_value = source_cost * qty_done
+            # The source cost is in the source company's currency.
+            unit_cost = self._convert_to_destination(source_cost, round=False)
+            total_value = self._convert_to_destination(source_cost * qty_done)
 
             _logger.info(
                 '[ICT] _fix_destination_svl | move: %s | product: %s | '
                 'qty_done: %s | unit_cost: %s | total_value: %s',
                 move.id, move.product_id.display_name,
-                qty_done, source_cost, total_value,
+                qty_done, unit_cost, total_value,
             )
 
             # Step 1 — Cancel Odoo's auto-posted journal entry.
@@ -657,12 +691,12 @@ class InterCompanyTransfer(models.Model):
             # correct cost and show accurate margins.
             move.product_id.with_company(
                 self.destination_company_id
-            ).sudo().write({'standard_price': source_cost})
+            ).sudo().write({'standard_price': unit_cost})
             _logger.info(
                 '[ICT] standard_price updated | product: %s | company: %s | cost: %s',
                 move.product_id.display_name,
                 self.destination_company_id.name,
-                source_cost,
+                unit_cost,
             )
 
     # ------------------------------------------------------------------ #
@@ -718,6 +752,7 @@ class InterCompanyTransfer(models.Model):
         self._check_warehouse_settings()
         self._check_product_quantities()
         self._check_accounting_settings()
+        self._check_exchange_rate()
 
         source_picking = self._create_source_picking()
 
@@ -826,6 +861,8 @@ class InterCompanyTransfer(models.Model):
 
         # Post the single correct destination journal entry.
         line_values = self._build_line_values()
+        for line_value in line_values:
+            line_value['value'] = self._convert_to_destination(line_value['value'])
         dest_move = self._create_destination_journal_entry(line_values)
 
         self.write({'state': 'received', 'destination_move_id': dest_move.id})
