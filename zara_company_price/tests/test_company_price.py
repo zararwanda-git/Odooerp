@@ -64,6 +64,37 @@ class TestCompanyPrice(TransactionCase):
         self.assertEqual(product.company_list_price, 50.33)
         self.assertEqual(product.product_variant_id.company_lst_price, 50.33)
 
+    def test_without_rate_is_never_converted_one_to_one(self):
+        self.env['res.currency.rate'].search([
+            ('currency_id', 'in', (self.main_currency | self.other_currency).ids),
+            ('company_id', 'in', [False, self.shop.id])]).unlink()
+        view = 'product.product_template_only_form_view'
+        for company in self.shop | self.branch:
+            product = self.product.with_company(company)
+            self.assertEqual(product.company_list_price, 0.0)
+            self.assertEqual(product.product_variant_id.company_lst_price, 0.0)
+        product = self.product.with_company(self.shop)
+        with Form(product, view) as form:
+            form.name = 'Renamed'
+        with Form(self.env['product.template'].with_company(self.shop), view) as form:
+            form.name = 'New'
+        self.assertFalse(self.pricelist.item_ids)
+        # A rule based on the main price needs a rate too
+        rule = self.env['product.pricelist.item'].create({
+            'pricelist_id': self.pricelist.id, 'applied_on': '3_global',
+            'compute_price': 'percentage', 'percent_price': 10})
+        self.env.invalidate_all()
+        self.assertEqual(product.company_list_price, 0.0)
+        rule.unlink()
+        # A price entered for the company is shown, the main price stays
+        with Form(product, view) as form:
+            form.company_list_price = 23.0
+        self.assertEqual(product.company_list_price, 23.0)
+        self.assertEqual(product.product_variant_id.company_lst_price, 23.0)
+        self.assertEqual(self.product.with_company(self.home).company_list_price, 5000.0)
+        product.company_list_price = 0
+        self.assertEqual(product.company_list_price, 0.0)
+
     def test_branch_uses_parent_pricelist(self):
         self.product.with_company(self.shop).company_list_price = 23.0
         self.assertEqual(self.product.with_company(self.branch).company_list_price, 23.0)

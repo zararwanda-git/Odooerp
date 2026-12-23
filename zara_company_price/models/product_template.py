@@ -18,7 +18,8 @@ class ProductTemplate(models.Model):
         compute='_compute_company_list_price', inverse='_inverse_company_list_price',
         help="Sales Price in the currency of the active company.\n"
              "It is the fixed price of the company's pricelist, or else the main "
-             "Sales Price converted with the exchange rate.\n"
+             "Sales Price converted with the exchange rate, or else 0 when no "
+             "exchange rate is set.\n"
              "Changing it only changes the price of the active company. "
              "Set it to 0 to go back to the converted price.")
 
@@ -46,15 +47,16 @@ class ProductTemplate(models.Model):
         prices = pricelist._compute_price_rule(saved.sudo(), 1.0, currency=currency) if saved else {}
         for template in others:
             if template._origin.id in prices:
-                price, rule_id = prices[template._origin.id]
-                # Converted prices are rounded, prices from a rule are kept as set.
-                template.company_list_price = price if rule_id else currency.round(price)
+                template.company_list_price = pricelist._get_company_price(
+                    *prices[template._origin.id], template.currency_id)
             else:
                 template.company_list_price = currency.round(template._get_converted_list_price())
 
     def _get_converted_list_price(self):
         """Main Sales Price converted to the currency of the active company."""
         self.ensure_one()
+        if not self.env['product.pricelist']._has_company_price_rate(self.currency_id):
+            return 0.0
         return self.currency_id._convert(
             self.list_price, self.env.company.currency_id, self.env.company,
             fields.Date.context_today(self), round=False)
@@ -132,3 +134,25 @@ class ProductPricelist(models.Model):
                 return pricelist
             company = company.parent_id
         return self.sudo().browse()
+
+    @api.model
+    def _has_company_price_rate(self, main_currency):
+        """Whether the active company can convert the main Sales Price. Without
+        any rate Odoo converts 1 to 1: 265,000 FBu would become $265,000."""
+        company = self.env.company.sudo()
+        return bool(self.env['res.currency.rate'].sudo().search_count([
+            ('currency_id', 'in', (main_currency | company.currency_id).ids),
+            ('company_id', 'in', [False, company.root_id.id]),
+        ], limit=1))
+
+    @api.model
+    def _get_company_price(self, price, rule_id, main_currency):
+        """Price to show from the result of a pricelist computation. A fixed
+        price is kept as set. Any other price comes from the main Sales Price:
+        it is rounded, and it is 0 when there is no exchange rate."""
+        rule = self.env['product.pricelist.item'].sudo().browse(rule_id)
+        if rule and rule.compute_price == 'fixed':
+            return price
+        if not self._has_company_price_rate(main_currency):
+            return 0.0
+        return self.env.company.currency_id.round(price)

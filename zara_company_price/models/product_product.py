@@ -22,5 +22,5 @@ class ProductProduct(models.Model):
         pricelist = self.env['product.pricelist']._get_company_price_pricelist()
         prices = pricelist._compute_price_rule(others._origin.sudo(), 1.0, currency=currency)
         for product in others:
-            price, rule_id = prices[product._origin.id]
-            product.company_lst_price = price if rule_id else currency.round(price)
+            product.company_lst_price = pricelist._get_company_price(
+                *prices[product._origin.id], product.currency_id)
